@@ -161,6 +161,145 @@ describe('testing src/expression.ts', () => {
     expect(error).toBeInstanceOf(TypeError)
   })
 
+  it('should logical assignment only evaluate and assign the right side when needed', () => {
+    const interpreter = new Sval()
+    const code = `
+      let calls = 0
+      const rhs = (value) => {
+        calls++
+        return value
+      }
+
+      let a = 1
+      expect(a ??= rhs(2)).toBe(1)
+      let b = null
+      expect(b ??= rhs(2)).toBe(2)
+      let c = 0
+      expect(c ??= rhs(2)).toBe(0)
+      let d = 1
+      expect(d ||= rhs(2)).toBe(1)
+      let e = 0
+      expect(e ||= rhs(2)).toBe(2)
+      let f = 0
+      expect(f &&= rhs(2)).toBe(0)
+      let g = 1
+      expect(g &&= rhs(2)).toBe(2)
+      expect([a, b, c, d, e, f, g]).toEqual([1, 2, 0, 1, 2, 0, 2])
+      expect(calls).toBe(3)
+
+      const obj = { h: 1, i: null }
+      let keys = 0
+      obj[(keys++, 'h')] ??= rhs(2)
+      obj[(keys++, 'i')] ??= rhs(3)
+      expect(obj).toEqual({ h: 1, i: 3 })
+      expect(keys).toBe(2)
+      expect(calls).toBe(4)
+    `
+    interpreter.import({ expect })
+    interpreter.run(`!async function(){${code}}()`) // also test for generator env
+    interpreter.run(code)
+  })
+
+  it('should logical assignment work on private fields', () => {
+    const interpreter = new Sval()
+    interpreter.run(`
+      let calls = 0
+      class Private {
+        #a = null
+        #b = 1
+        run() {
+          this.#a ??= (calls++, 2)
+          this.#b ??= (calls++, 3)
+          return [this.#a, this.#b]
+        }
+      }
+      exports.result = new Private().run()
+      exports.calls = calls
+    `)
+    expect(interpreter.exports.result).toEqual([2, 1])
+    expect(interpreter.exports.calls).toBe(1)
+  })
+
+  it('should logical assignment not read or write the left side more than needed', () => {
+    const interpreter = new Sval()
+    const code = `
+      const log = []
+      const target = {
+        get a() {
+          log.push('get')
+          return this._a
+        },
+        set a(value) {
+          log.push('set')
+          this._a = value * 10
+        },
+      }
+
+      target._a = 1
+      expect(target.a ??= (log.push('rhs'), 2)).toBe(1)
+      expect(log).toEqual(['get'])
+
+      log.length = 0
+      target._a = null
+      expect(target.a ??= (log.push('rhs'), 2)).toBe(2)
+      expect(log).toEqual(['get', 'rhs', 'set'])
+      expect(target._a).toBe(20)
+
+      const getterOnly = { get a() { return 1 } }
+      expect(getterOnly.a ??= 2).toBe(1)
+      const frozen = Object.freeze({ a: 1 })
+      expect(frozen.a ||= 2).toBe(1)
+      const constant = 1
+      expect(constant ??= 2).toBe(1)
+
+      let error = null
+      try {
+        const empty = null
+        empty ??= 2
+      } catch (err) {
+        error = err
+      }
+      expect(error).toBeInstanceOf(TypeError)
+    `
+    interpreter.import({ expect })
+    interpreter.run(`!async function(){${code}}()`) // also test for generator env
+    interpreter.run(code)
+  })
+
+  it('should logical assignment only await or yield in the right side when needed', () => {
+    return new Promise((done) => {
+      const interpreter = new Sval()
+      interpreter.import({ expect, done })
+      interpreter.run(`
+        function* gen() {
+          let x = 1
+          x ??= yield 'unused'
+          let y = null
+          y ??= yield 'asked'
+          return [x, y]
+        }
+        const iter = gen()
+        expect(iter.next()).toEqual({ value: 'asked', done: false })
+        expect(iter.next(2)).toEqual({ value: [1, 2], done: true })
+
+        let loads = 0
+        async function load() {
+          loads++
+          return 2
+        }
+        async function run() {
+          let x = 1
+          x ??= await load()
+          let y = null
+          y ??= await load()
+          expect([x, y, loads]).toEqual([1, 2, 1])
+          done()
+        }
+        run()
+      `)
+    })
+  })
+
   it('should parse spread element normally', () => {
     const interpreter = new Sval()
 

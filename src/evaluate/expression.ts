@@ -208,6 +208,21 @@ export function* AssignmentExpression(node: acorn.AssignmentExpression, scope: S
     return yield* pattern(left, scope, { feed: value })
   }
 
+  if (node.operator === '??=' || node.operator === '&&=' || node.operator === '||=') {
+    // logical assignment reads the left side first, and only evaluates the right side
+    // and assigns it when the left side doesn't already decide the result
+    const current = variable.get()
+    const shortCircuit = node.operator === '??=' ? current !== undefined && current !== null
+      : node.operator === '&&=' ? !current
+      : !!current
+    if (shortCircuit) {
+      return current
+    }
+    const value = yield* evaluate(node.right, scope)
+    variable.set(value)
+    return value
+  }
+
   const value = yield* evaluate(node.right, scope)
   switch (node.operator) {
     case '=': variable.set(value); return variable.get()
@@ -223,9 +238,6 @@ export function* AssignmentExpression(node: acorn.AssignmentExpression, scope: S
     case '|=': variable.set(variable.get() | value); return variable.get()
     case '^=': variable.set(variable.get() ^ value); return variable.get()
     case '&=': variable.set(variable.get() & value); return variable.get()
-    case '??=': variable.set(variable.get() ?? value); return variable.get()
-    case '&&=': variable.set(variable.get() && value); return variable.get()
-    case '||=': variable.set(variable.get() || value); return variable.get()
     /* istanbul ignore next */
     default: throw new SyntaxError(`Unexpected token ${node.operator}`)
   }
